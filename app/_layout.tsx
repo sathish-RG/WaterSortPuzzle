@@ -2,7 +2,7 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import 'react-native-reanimated';
 import { useEffect } from 'react';
-import mobileAds from 'react-native-google-mobile-ads';
+import mobileAds from '../ads/adsWrapper';
 
 export default function RootLayout() {
   useEffect(() => {

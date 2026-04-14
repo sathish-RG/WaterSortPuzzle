@@ -31,7 +31,7 @@ import {
 } from '../../game/gameLogic';
 import { getLevel } from '../../levels/levelData';
 import { useGameProgress } from '../../hooks/useGameProgress';
-import { RewardedAd, RewardedAdEventType, InterstitialAd, AdEventType } from 'react-native-google-mobile-ads';
+import { RewardedAd, RewardedAdEventType, InterstitialAd, AdEventType } from '../../ads/adsWrapper';
 import { INTERSTITIAL_UNIT_ID, REWARDED_UNIT_ID, INTERSTITIAL_FREQUENCY } from '../../ads/adConfig';
 
 // ─── Session trackers ─────────────────────────────────────────────────────────

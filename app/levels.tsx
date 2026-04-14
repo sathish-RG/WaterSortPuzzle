@@ -21,7 +21,7 @@ import Animated, {
   withTiming,
   FadeInDown,
 } from 'react-native-reanimated';
-import { BannerAd, BannerAdSize } from 'react-native-google-mobile-ads';
+import { BannerAd, BannerAdSize } from '../ads/adsWrapper';
 
 import LEVELS, { Difficulty } from '../levels/levelData';
 import { BANNER_UNIT_ID } from '../ads/adConfig';
