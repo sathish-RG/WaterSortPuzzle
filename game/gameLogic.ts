@@ -50,6 +50,22 @@ export function canPour(fromTube: Tube, toTube: Tube): boolean {
 }
 
 /**
+ * Calculates exactly how much water of which color will be transferred
+ * without actually mutating state. Essential for UI animation orchestration.
+ */
+export function getPourDetails(fromTube: Tube, toTube: Tube): { color: string, count: number } | null {
+  if (!canPour(fromTube, toTube)) return null;
+  const color = getTopColor(fromTube);
+  if (!color) return null;
+  
+  const blocksAvailable = getTopCount(fromTube);
+  const spaceAvailable = TUBE_CAPACITY - toTube.length;
+  const count = Math.min(blocksAvailable, spaceAvailable);
+  
+  return { color, count };
+}
+
+/**
  * Pours water from one tube to another and returns a new state.
  * Transfers all valid blocks of matching color from the top, up to destination's capacity.
  * If move is invalid, returns the original tubes array.

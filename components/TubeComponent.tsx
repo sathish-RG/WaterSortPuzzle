@@ -1,16 +1,16 @@
 import React, { useEffect } from 'react';
-import { StyleSheet, ViewStyle } from 'react-native';
+import { StyleSheet, TouchableOpacity } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
   withSpring,
+  withTiming,
+  withDelay,
   FadeInDown,
+  FadeOut,
   Easing,
 } from 'react-native-reanimated';
-import { TouchableOpacity } from 'react-native';
-
-// ─── Color Palette ────────────────────────────────────────────────────────────
 
 export const WATER_COLORS: Record<string, string> = {
   red: '#FF4757',
@@ -25,7 +25,6 @@ export const WATER_COLORS: Record<string, string> = {
   coral: '#FF6348',
 };
 
-/** Returns a darker shade of a hex color */
 function darken(hex: string, amount = 0.25): string {
   const num = parseInt(hex.replace('#', ''), 16);
   const r = Math.max(0, (num >> 16) - Math.round(255 * amount));
@@ -34,7 +33,6 @@ function darken(hex: string, amount = 0.25): string {
   return `rgb(${r},${g},${b})`;
 }
 
-/** Returns a lighter shade */
 function lighten(hex: string, amount = 0.2): string {
   const num = parseInt(hex.replace('#', ''), 16);
   const r = Math.min(255, (num >> 16) + Math.round(255 * amount));
@@ -43,57 +41,69 @@ function lighten(hex: string, amount = 0.2): string {
   return `rgb(${r},${g},${b})`;
 }
 
-// ─── Constants ────────────────────────────────────────────────────────────────
-
 const TUBE_HEIGHT = 200;
 const TUBE_WIDTH = 50;
 const TUBE_BORDER_RADIUS = 8;
 const SEGMENT_HEIGHT = TUBE_HEIGHT / 4;
 const GLASS_BORDER_WIDTH = 2;
 
-// Spring config for the "jump" when selected
-const SPRING_SELECT = {
-  damping: 12,
-  stiffness: 220,
-  mass: 0.7,
-};
+const SPRING_SELECT = { damping: 12, stiffness: 220, mass: 0.7 };
 
-// ─── Props ────────────────────────────────────────────────────────────────────
-
-interface TubeComponentProps {
-  /** Color keys or hex strings, bottom → top order */
+export interface TubeComponentProps {
   colors: string[];
   isSelected: boolean;
   onPress: () => void;
-  isEmpty: boolean;
+  isEmpty?: boolean;
+  isHidden?: boolean; 
+  outgoingWaterCount?: number;
+  incomingWater?: { color: string; count: number } | null;
 }
-
-// ─── Animated color segment ───────────────────────────────────────────────────
 
 interface SegmentProps {
   color: string;
   isBottom: boolean;
   isTopOfWater: boolean;
+  animationMode: 'normal' | 'shrinking' | 'growing';
 }
 
-function WaterSegment({ color, isBottom, isTopOfWater }: SegmentProps) {
+function WaterSegment({ color, isBottom, isTopOfWater, animationMode }: SegmentProps) {
   const resolved = WATER_COLORS[color] ?? color;
+  
+  const currentHeight = useSharedValue(
+    animationMode === 'growing' ? 0 : SEGMENT_HEIGHT
+  );
+  
+  useEffect(() => {
+    if (animationMode === 'shrinking') {
+      currentHeight.value = withDelay(
+        200, 
+        withTiming(0, { duration: 450, easing: Easing.inOut(Easing.quad) })
+      );
+    } else if (animationMode === 'growing') {
+      currentHeight.value = withDelay(
+        250, 
+        withTiming(SEGMENT_HEIGHT, { duration: 450, easing: Easing.inOut(Easing.quad) })
+      );
+    }
+  }, [animationMode, currentHeight]);
+
+  const animStyle = useAnimatedStyle(() => ({
+    height: currentHeight.value,
+  }));
 
   return (
     <Animated.View
       entering={FadeInDown.duration(280).easing(Easing.out(Easing.back(1.3)))}
+      exiting={FadeOut.duration(200)}
       style={[
         styles.segment,
         isBottom && styles.segmentBottom,
         isTopOfWater && styles.segmentTopRounded,
+        animStyle,
       ]}
     >
       <LinearGradient
-        colors={[
-          lighten(resolved, 0.15),
-          resolved,
-          darken(resolved, 0.2),
-        ]}
+        colors={[lighten(resolved, 0.15), resolved, darken(resolved, 0.2)]}
         start={{ x: 0, y: 0 }}
         end={{ x: 0, y: 1 }}
         style={StyleSheet.absoluteFillObject}
@@ -102,27 +112,29 @@ function WaterSegment({ color, isBottom, isTopOfWater }: SegmentProps) {
   );
 }
 
-// ─── Main Component ───────────────────────────────────────────────────────────
-
 export default function TubeComponent({
   colors,
   isSelected,
   onPress,
-  isEmpty,
+  isHidden,
+  outgoingWaterCount = 0,
+  incomingWater = null,
 }: TubeComponentProps) {
-  // ── Animated Y lift ────────────────────────────────────────────────────────
   const translateY = useSharedValue(0);
   const borderOpacity = useSharedValue(0.35);
   const shadowRadius = useSharedValue(6);
+  const opacity = useSharedValue(1);
 
   useEffect(() => {
     translateY.value = withSpring(isSelected ? -20 : 0, SPRING_SELECT);
     borderOpacity.value = withSpring(isSelected ? 0.95 : 0.35, SPRING_SELECT);
     shadowRadius.value = withSpring(isSelected ? 16 : 6, SPRING_SELECT);
-  }, [isSelected]);
+    opacity.value = withTiming(isHidden ? 0 : 1, { duration: 150 });
+  }, [isSelected, isHidden, translateY, borderOpacity, shadowRadius, opacity]);
 
   const containerAnimStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: translateY.value }],
+    opacity: opacity.value,
   }));
 
   const shellAnimStyle = useAnimatedStyle(() => ({
@@ -132,18 +144,35 @@ export default function TubeComponent({
     elevation: isSelected ? 16 : 6,
   }));
 
-  // Segments rendered top→bottom (colors are bottom→top so we reverse)
-  const segments = [...colors].reverse();
-  const emptySlots = 4 - colors.length;
+  // Build the unified array of segments to render
+  const renderSegments = [];
+  
+  // 1. Existing colors
+  for (let i = 0; i < colors.length; i++) {
+    renderSegments.push({
+      color: colors[i],
+      // If this is one of the top N blocks that is pouring out, we mark it as shrinking
+      mode: (colors.length - i <= outgoingWaterCount) ? 'shrinking' : 'normal'
+    });
+  }
+  
+  // 2. Incoming water
+  if (incomingWater && incomingWater.count > 0) {
+    for (let i = 0; i < incomingWater.count; i++) {
+      renderSegments.push({
+        color: incomingWater.color,
+        mode: 'growing'
+      });
+    }
+  }
+
+  // Reverse so top elements are rendered first
+  renderSegments.reverse();
+  const emptySlots = 4 - renderSegments.length;
 
   return (
-    <TouchableOpacity
-      onPress={onPress}
-      activeOpacity={0.85}
-      style={styles.touchable}
-    >
+    <TouchableOpacity onPress={onPress} activeOpacity={0.85} style={styles.touchable}>
       <Animated.View style={containerAnimStyle}>
-        {/* Outer glass shell */}
         <Animated.View
           style={[
             styles.glassShell,
@@ -154,55 +183,44 @@ export default function TubeComponent({
             },
           ]}
         >
-          {/* Water + empty slots */}
           <Animated.View style={styles.waterContainer}>
-            {/* Empty space at top */}
-            {Array.from({ length: emptySlots }).map((_, i) => (
-              <Animated.View key={`empty-${i}`} style={styles.emptySegment} />
-            ))}
+            {/* Pad the top so liquid stays at bottom */}
+            <Animated.View style={{ flex: 1 }} />
 
-            {/* Filled color segments: top of water is index 0 of reversed */}
-            {segments.map((color, index) => {
-              const isBottom = index === segments.length - 1;
-              const isTopOfWater = index === 0 && emptySlots > 0;
+            {renderSegments.map((seg, idx) => {
+              const isBottom = idx === renderSegments.length - 1;
+              const isTopOfWater = idx === 0 && emptySlots > 0;
               return (
                 <WaterSegment
-                  key={`seg-${index}-${color}`}
-                  color={color}
+                  key={`seg-${idx}-${seg.color}-${seg.mode}`}
+                  color={seg.color}
                   isBottom={isBottom}
                   isTopOfWater={isTopOfWater}
+                  animationMode={seg.mode as 'normal' | 'shrinking' | 'growing'}
                 />
               );
             })}
           </Animated.View>
 
-          {/* Glass sheens (decorative, non-animated) */}
           <Animated.View style={styles.sheenLeft} pointerEvents="none" />
           <Animated.View style={styles.sheenRight} pointerEvents="none" />
           <Animated.View style={styles.topRim} pointerEvents="none" />
           <Animated.View style={styles.glassTint} pointerEvents="none" />
         </Animated.View>
 
-        {/* Selection dot indicator */}
         {isSelected && (
-          <Animated.View
-            entering={FadeInDown.duration(180)}
-            style={styles.selectedDot}
-          />
+          <Animated.View entering={FadeInDown.duration(180)} style={styles.selectedDot} />
         )}
       </Animated.View>
     </TouchableOpacity>
   );
 }
 
-// ─── Styles ───────────────────────────────────────────────────────────────────
-
 const styles = StyleSheet.create({
   touchable: {
     alignItems: 'center',
     marginHorizontal: 8,
   },
-
   glassShell: {
     width: TUBE_WIDTH,
     height: TUBE_HEIGHT,
@@ -214,84 +232,45 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(200, 220, 255, 0.08)',
     position: 'relative',
   },
-
   waterContainer: {
     flex: 1,
     flexDirection: 'column',
     justifyContent: 'flex-end',
   },
-
-  emptySegment: {
-    height: SEGMENT_HEIGHT,
-    width: '100%',
-  },
-
   segment: {
-    height: SEGMENT_HEIGHT,
     width: '100%',
     overflow: 'hidden',
   },
-
   segmentBottom: {
     borderBottomLeftRadius: TUBE_BORDER_RADIUS - GLASS_BORDER_WIDTH,
     borderBottomRightRadius: TUBE_BORDER_RADIUS - GLASS_BORDER_WIDTH,
     overflow: 'hidden',
   },
-
   segmentTopRounded: {
     borderTopLeftRadius: 3,
     borderTopRightRadius: 3,
   },
-
   sheenLeft: {
-    position: 'absolute',
-    top: 8,
-    left: 6,
-    width: 6,
-    height: '88%',
-    borderRadius: 4,
-    backgroundColor: 'rgba(255, 255, 255, 0.30)',
+    position: 'absolute', top: 8, left: 6, width: 6, height: '88%',
+    borderRadius: 4, backgroundColor: 'rgba(255, 255, 255, 0.30)',
   },
-
   sheenRight: {
-    position: 'absolute',
-    top: 16,
-    right: 5,
-    width: 3,
-    height: '70%',
-    borderRadius: 3,
-    backgroundColor: 'rgba(255, 255, 255, 0.10)',
+    position: 'absolute', top: 16, right: 5, width: 3, height: '70%',
+    borderRadius: 3, backgroundColor: 'rgba(255, 255, 255, 0.10)',
   },
-
   topRim: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 4,
+    position: 'absolute', top: 0, left: 0, right: 0, height: 4,
     backgroundColor: 'rgba(255, 255, 255, 0.45)',
-    borderTopLeftRadius: 4,
-    borderTopRightRadius: 4,
+    borderTopLeftRadius: 4, borderTopRightRadius: 4,
   },
-
   glassTint: {
-    position: 'absolute',
-    top: 0, left: 0, right: 0, bottom: 0,
-    backgroundColor: 'rgba(150, 200, 255, 0.05)',
-    borderRadius: TUBE_BORDER_RADIUS,
+    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
+    backgroundColor: 'rgba(150, 200, 255, 0.05)', borderRadius: TUBE_BORDER_RADIUS,
   },
-
   selectedDot: {
-    marginTop: 8,
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: 'rgba(255, 255, 255, 0.9)',
-    alignSelf: 'center',
-    shadowColor: '#FFFFFF',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 1,
-    shadowRadius: 8,
-    elevation: 10,
+    marginTop: 8, width: 10, height: 10, borderRadius: 5,
+    backgroundColor: 'rgba(255, 255, 255, 0.9)', alignSelf: 'center',
+    shadowColor: '#FFFFFF', shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 1, shadowRadius: 8, elevation: 10,
   },
 });
